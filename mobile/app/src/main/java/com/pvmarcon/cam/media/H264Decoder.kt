@@ -62,10 +62,10 @@ class H264Decoder {
 
                 while (true) {
                     val outIdx = c.dequeueOutputBuffer(bufInfo, 0)
-                    if (outIdx >= 0) {
-                        c.releaseOutputBuffer(outIdx, true)
-                    } else {
-                        break
+                    when {
+                        outIdx >= 0 -> c.releaseOutputBuffer(outIdx, true)
+                        outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> continue
+                        else -> break
                     }
                 }
             } catch (_: Exception) {

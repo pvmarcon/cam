@@ -68,7 +68,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback, PpcsClient.Lis
         controlsDock = findViewById(R.id.controlsDock)
 
         surfaceView.holder.addCallback(this)
-        ppcs = PpcsClient(this)
+        ppcs = PpcsClient(applicationContext, this)
 
         setupControls()
         applyOrientationLayout(resources.configuration.orientation)

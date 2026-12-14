@@ -1,5 +1,9 @@
 package com.pvmarcon.cam.ppcs
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import java.io.ByteArrayOutputStream
 import java.net.DatagramPacket
 import java.net.DatagramSocket
@@ -12,7 +16,10 @@ import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
-class PpcsClient(private val listener: Listener) {
+class PpcsClient(
+    private val appContext: Context,
+    private val listener: Listener
+) {
 
     interface Listener {
         fun onStateChanged(state: String, detail: String = "")
@@ -151,10 +158,16 @@ class PpcsClient(private val listener: Listener) {
             receiveBufferSize = 1024 * 1024
             soTimeout = 450
         }
+        val wifiNet = findWifiNetwork()
+        if (wifiNet != null) {
+            try {
+                wifiNet.bindSocket(s)
+            } catch (_: Exception) {}
+        }
         socket = s
         txSeq.fill(0)
 
-        val broadcasts = getBroadcastAddresses()
+        val broadcasts = getBroadcastAddresses(wifiNet)
         val rxBuf = ByteArray(4096)
         val rxPkt = DatagramPacket(rxBuf, rxBuf.size)
 
@@ -168,6 +181,7 @@ class PpcsClient(private val listener: Listener) {
                 } catch (_: Exception) {}
             }
             try {
+                rxPkt.length = rxBuf.size
                 s.receive(rxPkt)
                 if (rxPkt.length >= 24 && rxBuf[0] == PpcsProtocol.MAGIC_TRANSPORT && rxBuf[1] == PpcsProtocol.PKT_PUNCH) {
                     did = PpcsProtocol.parseDid(rxBuf, 4)
@@ -226,6 +240,7 @@ class PpcsClient(private val listener: Listener) {
             }
 
             try {
+                rxPkt.length = rxBuf.size
                 s.receive(rxPkt)
             } catch (_: SocketTimeoutException) {
                 val flushed = liveAsm.flushStalled()
@@ -388,8 +403,46 @@ class PpcsClient(private val listener: Listener) {
         return -1
     }
 
-    private fun getBroadcastAddresses(): List<InetAddress> {
+    private fun findWifiNetwork(): Network? {
+        return try {
+            val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return null
+            @Suppress("DEPRECATION")
+            for (net in cm.allNetworks) {
+                val caps = cm.getNetworkCapabilities(net) ?: continue
+                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                    return net
+                }
+            }
+            null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun getBroadcastAddresses(wifiNet: Network?): List<InetAddress> {
         val result = LinkedHashSet<InetAddress>()
+        // 1. Derive subnet broadcast from Android ConnectivityManager LinkProperties (reliable on Android 11+).
+        if (wifiNet != null) {
+            try {
+                val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                val lp = cm?.getLinkProperties(wifiNet)
+                if (lp != null) {
+                    for (la in lp.linkAddresses) {
+                        val addr = la.address
+                        if (addr is Inet4Address && !addr.isLoopbackAddress) {
+                            val prefix = la.prefixLength
+                            val ipInt = ByteBuffer.wrap(addr.address).int
+                            val mask = if (prefix <= 0) 0 else (-1 shl (32 - prefix))
+                            val bcastInt = ipInt or mask.inv()
+                            val bcastBytes = ByteBuffer.allocate(4).putInt(bcastInt).array()
+                            result.add(InetAddress.getByAddress(bcastBytes))
+                        }
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+        // 2. Also scan NetworkInterfaces.
         try {
             val ifaces = NetworkInterface.getNetworkInterfaces()
             while (ifaces.hasMoreElements()) {

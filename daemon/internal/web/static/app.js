@@ -478,6 +478,9 @@
         statusPill.classList.add("offline");
         statusText.textContent = "Offline";
         hudDot.classList.remove("on");
+        if (data.lastError) {
+          overlayMsg.textContent = data.lastError;
+        }
       }
     } catch (_) {
       statusPill.classList.remove("live", "warn");
