@@ -1,0 +1,22 @@
+# Binaries & build artifacts
+daemon/camd
+daemon/camd.exe
+*.mp4
+*.h264
+*.apk
+*.aab
+*.jks
+*.keystore
+
+# Android / Gradle
+mobile/.gradle/
+mobile/local.properties
+mobile/app/build/
+mobile/build/
+mobile/.idea/
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -1,0 +1,23 @@
+services:
+  camd:
+    build:
+      context: ./daemon
+      dockerfile: Dockerfile
+    image: pvmarcon/camd:latest
+    container_name: camd
+    restart: unless-stopped
+    # Host networking is required for LAN UDP broadcast discovery (port 32108)
+    # and direct PPCS media sessions with the camera on your Wi-Fi network.
+    network_mode: host
+    environment:
+      CAM_ADDR: ":8080"
+      CAM_NAME: "Porta da frente"
+      # Optional filters if you have multiple cameras or multiple NICs:
+      # CAM_IP: "192.168.3.189"
+      # CAM_BIND_IP: "192.168.3.184"
+      # CAM_PASSWORD: ""
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 64m
+    cpus: 0.5
