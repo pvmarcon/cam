@@ -22,7 +22,7 @@ Baixe o APK pronto para instalar diretamente na aba **[Releases](https://github.
 docker compose up -d --build
 ```
 
-Acesse `http://localhost:8080` (ou `http://<IP-DO-SERVIDOR>:8080`).
+Acesse `http://localhost:47831` (ou `http://<IP-DO-SERVIDOR>:47831`).
 
 > **Nota sobre `network_mode: host`:** a descoberta LAN da câmera usa broadcast UDP na porta `32108`. Em servidores Linux, `network_mode: host` permite que o container descubra a câmera automaticamente na rede local. No Windows/macOS (Docker Desktop), prefira rodar o binário Go nativo abaixo.
 
@@ -30,14 +30,14 @@ Acesse `http://localhost:8080` (ou `http://<IP-DO-SERVIDOR>:8080`).
 
 ```bash
 cd daemon
-go run ./cmd/camd -name "Porta da frente" -addr :8080
+go run ./cmd/camd -name "Porta da frente" -addr :47831
 ```
 
 Flags / Variáveis de ambiente suportadas:
 
 | Flag | Env | Padrão | Descrição |
 | --- | --- | --- | --- |
-| `-addr` | `CAM_ADDR` | `:8080` | Endereço HTTP do web app |
+| `-addr` | `CAM_ADDR` | `:47831` | Endereço HTTP do web app |
 | `-name` | `CAM_NAME` | `Porta da frente` | Nome exibido na barra superior |
 | `-camera-ip` | `CAM_IP` | *(auto)* | Filtra uma câmera específica por IP |
 | `-camera-did` | `CAM_DID` | *(auto)* | Filtra uma câmera específica por DID |

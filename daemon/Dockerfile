@@ -13,8 +13,8 @@ FROM scratch
 COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY --from=builder /out/camd /camd
 
-ENV CAM_ADDR=":8080"
-EXPOSE 8080
+ENV CAM_ADDR=":47831"
+EXPOSE 47831
 
 USER 65532:65532
 ENTRYPOINT ["/camd"]

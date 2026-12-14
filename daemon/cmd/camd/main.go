@@ -24,7 +24,7 @@ func envOr(key, fallback string) string {
 
 func main() {
 	var (
-		addr       = flag.String("addr", envOr("CAM_ADDR", ":8080"), "HTTP listen address")
+		addr       = flag.String("addr", envOr("CAM_ADDR", ":47831"), "HTTP listen address")
 		bindIP     = flag.String("bind-ip", envOr("CAM_BIND_IP", ""), "Optional local IPv4 interface to bind UDP discovery")
 		cameraIP   = flag.String("camera-ip", envOr("CAM_IP", ""), "Optional target camera IP filter")
 		cameraDID  = flag.String("camera-did", envOr("CAM_DID", ""), "Optional target camera DID filter")

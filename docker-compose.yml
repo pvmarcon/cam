@@ -10,7 +10,7 @@ services:
     # and direct PPCS media sessions with the camera on your Wi-Fi network.
     network_mode: host
     environment:
-      CAM_ADDR: ":8080"
+      CAM_ADDR: ":47831"
       CAM_NAME: "Porta da frente"
       # Optional filters if you have multiple cameras or multiple NICs:
       # CAM_IP: "192.168.3.189"
