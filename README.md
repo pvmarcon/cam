@@ -47,23 +47,41 @@ Flags / Variáveis de ambiente suportadas:
 ### Atalhos de Teclado (Web App)
 
 - `W` `A` `S` `D` ou setas: mover PTZ (segure)
+- `1`–`9`: ir para presets de posição salvos
 - `Space`: parar movimento
 - `M`: ativar/desativar áudio da câmera
 - `T`: segure para falar (interfone — requer `localhost` ou HTTPS)
+- `H`: buzinar (**Honk**)
+- `C`: salvar os últimos 30s do Ring Buffer em `.mp4`
 - `P`: capturar foto (PNG)
 - `F`: tela cheia
 - `X`: desconectar / conectar câmera (libera recursos mantendo a aba aberta)
 - `R`: reconectar sessão PPCS
 
-### Reproduzir Áudio na Câmera via API (emulando microfone)
+### Recursos Extras & API HTTP
 
-Pela interface web, basta arrastar ou selecionar qualquer arquivo de áudio (`.mp3`, `.wav`, `.ogg`, `.m4a`, `.flac`, `.webm`) no card **Reproduzir Áudio** — o navegador decodifica e encoda para **G.711A 8kHz mono** e o daemon transmite em tempo real (320 bytes / 40ms) no canal de interfone da câmera.
+- **Ring Buffer (30s em RAM) + Clipes MP4 (`POST /api/clips/save`, `GET /api/clips`):** mantém os últimos 30s de vídeo H.264 em memória (~3 MB) e salva `.mp4` reproduzíveis instantaneamente sem FFmpeg.
+- **Alertas de Movimento (`GET/POST /api/alerts`, `POST /api/alerts/test`):** detecção local por variação VBR de P-frames (zero decodificação de CPU, com supressão automática durante movimento PTZ) e envio com clipe `.mp4` anexado para **Discord Webhook**, **Telegram Bot** ou **Webhook JSON**.
+- **Soundboard (`GET/POST /api/soundboard`, `POST /api/soundboard/{id}/play`):** efeitos prontos sintetizados (**Buzina**, **Sirene**, **Latido**, **Campainha**) + salvamento permanente de áudios customizados.
+- **Text-to-Speech (`POST /api/audio/tts`):** fala qualquer texto digitado pelo alto-falante da câmera (decodificação MP3 → G.711A 8 kHz pura em Go).
+- **Presets de Posição PTZ (`GET/POST /api/presets`, `POST /api/presets/{id}/goto`):** salva posições nomeadas (*Portão*, *Garagem*, etc.) e alterna em 1 clique ou teclas `1`–`9`.
 
-Também funciona direto via linha de comando com qualquer arquivo `.wav` (sem FFmpeg):
+Exemplos via linha de comando (sem FFmpeg):
 
 ```bash
-curl -X POST --data-binary @aviso.wav "http://localhost:47831/api/audio/play?name=aviso.wav"
-curl -X POST http://localhost:47831/api/audio/stop
+# Falar texto na câmera (TTS PT-BR)
+curl -X POST -H "Content-Type: application/json" \
+  -d '{"text":"Pode deixar a encomenda no portao!","lang":"pt-BR"}' \
+  http://localhost:47831/api/audio/tts
+
+# Tocar efeito do Soundboard (honk | siren | bark | chime)
+curl -X POST http://localhost:47831/api/soundboard/bark/play
+
+# Tocar arquivo .wav ou .mp3 direto na câmera
+curl -X POST --data-binary @aviso.mp3 "http://localhost:47831/api/audio/play?name=aviso.mp3"
+
+# Salvar últimos 30s do Ring Buffer em MP4
+curl -X POST http://localhost:47831/api/clips/save
 ```
 
 ---

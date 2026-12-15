@@ -48,8 +48,22 @@ func TestWAVToG711A(t *testing.T) {
 }
 
 func TestGenerateHonkG711A(t *testing.T) {
-	honk := GenerateHonkG711A()
-	if len(honk) < 5000 {
-		t.Fatalf("expected >= 5000 bytes for dual-blast honk, got %d", len(honk))
+	for _, id := range []string{"honk", "siren", "bark", "chime"} {
+		data, ok := GenerateBuiltinG711A(id)
+		if !ok || len(data) < 4000 {
+			t.Fatalf("builtin sound %q failed: ok=%v len=%d", id, ok, len(data))
+		}
+	}
+}
+
+func TestSplitTTSText(t *testing.T) {
+	chunks := SplitTTSText("Olá mundo. Pode deixar a encomenda no portão por favor, obrigado!", 30)
+	if len(chunks) < 2 {
+		t.Fatalf("expected multiple chunks, got %v", chunks)
+	}
+	for _, c := range chunks {
+		if len(c) > 40 {
+			t.Fatalf("chunk unexpectedly long: %q", c)
+		}
 	}
 }

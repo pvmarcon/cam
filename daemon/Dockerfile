@@ -14,7 +14,9 @@ COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY --from=builder /out/camd /camd
 
 ENV CAM_ADDR=":47831"
+ENV CAM_DATA_DIR="/data"
 EXPOSE 47831
+VOLUME ["/data"]
 
 USER 65532:65532
 ENTRYPOINT ["/camd"]

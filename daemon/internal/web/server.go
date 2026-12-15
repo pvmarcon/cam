@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -15,6 +16,8 @@ import (
 	"github.com/pvmarcon/cam/daemon/internal/audio"
 	"github.com/pvmarcon/cam/daemon/internal/fmp4"
 	"github.com/pvmarcon/cam/daemon/internal/ppcs"
+	"github.com/pvmarcon/cam/daemon/internal/recorder"
+	"github.com/pvmarcon/cam/daemon/internal/store"
 )
 
 //go:embed static/*
@@ -31,16 +34,22 @@ var upgrader = websocket.Upgrader{
 // Server serves the Linear-inspired web UI, REST API, and live media WebSockets.
 type Server struct {
 	mgr        *ppcs.Manager
+	store      *store.Store
+	ring       *recorder.RingBuffer
+	alerts     *recorder.AlertManager
 	cameraName string
 	mux        *http.ServeMux
 }
 
-func NewServer(mgr *ppcs.Manager, cameraName string) *Server {
+func NewServer(mgr *ppcs.Manager, st *store.Store, ring *recorder.RingBuffer, alerts *recorder.AlertManager, cameraName string) *Server {
 	if cameraName == "" {
 		cameraName = "Porta da frente"
 	}
 	s := &Server{
 		mgr:        mgr,
+		store:      st,
+		ring:       ring,
+		alerts:     alerts,
 		cameraName: cameraName,
 		mux:        http.NewServeMux(),
 	}
@@ -73,7 +82,17 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/api/audio", s.handleAudioToggle)
 	s.mux.HandleFunc("/api/audio/play", s.handleAudioPlay)
 	s.mux.HandleFunc("/api/audio/honk", s.handleAudioHonk)
+	s.mux.HandleFunc("/api/audio/tts", s.handleAudioTTS)
 	s.mux.HandleFunc("/api/audio/stop", s.handleAudioStop)
+	s.mux.HandleFunc("/api/soundboard", s.handleSoundboard)
+	s.mux.HandleFunc("/api/soundboard/", s.handleSoundboardItem)
+	s.mux.HandleFunc("/api/clips", s.handleClips)
+	s.mux.HandleFunc("/api/clips/save", s.handleClipSave)
+	s.mux.HandleFunc("/api/clips/", s.handleClipItem)
+	s.mux.HandleFunc("/api/alerts", s.handleAlerts)
+	s.mux.HandleFunc("/api/alerts/test", s.handleAlertsTest)
+	s.mux.HandleFunc("/api/presets", s.handlePresets)
+	s.mux.HandleFunc("/api/presets/", s.handlePresetItem)
 	s.mux.HandleFunc("/api/settings/volume", s.handleVolume)
 	s.mux.HandleFunc("/api/settings/motion", s.handleMotion)
 
@@ -92,11 +111,15 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	type resp struct {
-		Name string `json:"name"`
+		Name          string             `json:"name"`
+		Ring          recorder.RingStats `json:"ring"`
+		AlertsEnabled bool               `json:"alertsEnabled"`
 		ppcs.StatusSnapshot
 	}
 	writeJSON(w, http.StatusOK, resp{
 		Name:           s.cameraName,
+		Ring:           s.ring.Stats(),
+		AlertsEnabled:  s.store.GetAlertConfig().Enabled,
 		StatusSnapshot: s.mgr.Status(),
 	})
 }
@@ -218,6 +241,12 @@ func (s *Server) handleAudioPlay(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid WAV: " + err.Error()})
 			return
 		}
+	} else if audio.IsMP3(body) {
+		g711a, err = audio.MP3ToG711A(body, 1.2)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid MP3: " + err.Error()})
+			return
+		}
 	}
 
 	name := r.URL.Query().Get("name")
@@ -261,6 +290,293 @@ func (s *Server) handleAudioStop(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mgr.StopAudioPlayback()
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleAudioTTS(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "POST required"})
+		return
+	}
+	var req struct {
+		Text string  `json:"text"`
+		Lang string  `json:"lang"`
+		Gain float64 `json:"gain"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		return
+	}
+	if strings.TrimSpace(req.Text) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "texto obrigatório"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+
+	g711a, err := audio.SynthesizeTTSG711A(ctx, req.Text, req.Lang, req.Gain)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	if err := s.mgr.PlayG711A("tts", g711a); err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":          true,
+		"bytes":       len(g711a),
+		"durationSec": float64(len(g711a)) / float64(audio.TargetSampleRate),
+	})
+}
+
+func (s *Server) handleSoundboard(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		type item struct {
+			ID          string  `json:"id"`
+			Name        string  `json:"name"`
+			Builtin     bool    `json:"builtin"`
+			DurationSec float64 `json:"durationSec"`
+		}
+		var list []item
+		for _, b := range audio.BuiltinSounds() {
+			list = append(list, item{ID: b.ID, Name: b.Name, Builtin: true, DurationSec: b.DurationSec})
+		}
+		for _, c := range s.store.ListCustomSounds() {
+			list = append(list, item{ID: c.ID, Name: c.Name, Builtin: false, DurationSec: c.DurationSec})
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"sounds": list})
+	case http.MethodPost:
+		body, err := io.ReadAll(io.LimitReader(r.Body, 8<<20))
+		if err != nil || len(body) == 0 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "empty audio payload"})
+			return
+		}
+		g711a := body
+		if audio.IsWAV(body) {
+			g711a, err = audio.WAVToG711A(body)
+		} else if audio.IsMP3(body) {
+			g711a, err = audio.MP3ToG711A(body, 1.2)
+		}
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		name := r.URL.Query().Get("name")
+		snd, err := s.store.AddCustomSound(name, g711a)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, snd)
+	default:
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "GET or POST required"})
+	}
+}
+
+func (s *Server) handleSoundboardItem(w http.ResponseWriter, r *http.Request) {
+	rest := strings.TrimPrefix(r.URL.Path, "/api/soundboard/")
+	parts := strings.Split(strings.Trim(rest, "/"), "/")
+	if len(parts) == 0 || parts[0] == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing sound id"})
+		return
+	}
+	id := parts[0]
+
+	if len(parts) == 2 && parts[1] == "play" && r.Method == http.MethodPost {
+		var (
+			data []byte
+			name string
+		)
+		if bData, ok := audio.GenerateBuiltinG711A(id); ok {
+			data = bData
+			name = id
+		} else {
+			snd, cData, err := s.store.LoadCustomSound(id)
+			if err != nil {
+				writeJSON(w, http.StatusNotFound, map[string]string{"error": "sound not found"})
+				return
+			}
+			data = cData
+			name = snd.Name
+		}
+		if err := s.mgr.PlayG711A(name, data); err != nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":          true,
+			"name":        name,
+			"durationSec": float64(len(data)) / float64(audio.TargetSampleRate),
+		})
+		return
+	}
+
+	if len(parts) == 1 && r.Method == http.MethodDelete {
+		if !s.store.DeleteCustomSound(id) {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "custom sound not found"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		return
+	}
+
+	writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "invalid soundboard action"})
+}
+
+func (s *Server) handleClips(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"stats": s.ring.Stats(),
+		"clips": s.ring.ListClips(),
+	})
+}
+
+func (s *Server) handleClipSave(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "POST required"})
+		return
+	}
+	st := s.mgr.Status()
+	wdt, hgt := uint16(1280), uint16(720)
+	if st.Stream != nil && st.Stream.Width > 0 && st.Stream.Height > 0 {
+		wdt, hgt = uint16(st.Stream.Width), uint16(st.Stream.Height)
+	}
+	clip, err := s.ring.SaveClip("manual", wdt, hgt)
+	if err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, clip)
+}
+
+func (s *Server) handleClipItem(w http.ResponseWriter, r *http.Request) {
+	name := strings.TrimPrefix(r.URL.Path, "/api/clips/")
+	if name == "" || strings.Contains(name, "/") {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid clip name"})
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		p, err := s.ring.ClipPath(name)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "video/mp4")
+		if r.URL.Query().Get("download") == "1" {
+			w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
+		}
+		http.ServeFile(w, r, p)
+	case http.MethodDelete:
+		if err := s.ring.DeleteClip(name); err != nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "clip not found"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	default:
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "GET or DELETE required"})
+	}
+}
+
+func (s *Server) handleAlerts(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		writeJSON(w, http.StatusOK, map[string]any{
+			"config": s.store.GetAlertConfig(),
+			"events": s.alerts.RecentEvents(),
+		})
+	case http.MethodPost:
+		var cfg store.AlertConfig
+		if err := json.NewDecoder(r.Body).Decode(&cfg); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+			return
+		}
+		saved := s.store.SetAlertConfig(cfg)
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "config": saved})
+	default:
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "GET or POST required"})
+	}
+}
+
+func (s *Server) handleAlertsTest(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "POST required"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	ev := s.alerts.SendTest(ctx)
+	writeJSON(w, http.StatusOK, ev)
+}
+
+func (s *Server) handlePresets(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		pan, tilt := s.mgr.PTZPosition()
+		writeJSON(w, http.StatusOK, map[string]any{
+			"panMs":   pan,
+			"tiltMs":  tilt,
+			"presets": s.store.ListPresets(),
+		})
+	case http.MethodPost:
+		var req struct {
+			Name string `json:"name"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+			return
+		}
+		pan, tilt := s.mgr.PTZPosition()
+		p, err := s.store.SavePreset(req.Name, pan, tilt)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, p)
+	default:
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "GET or POST required"})
+	}
+}
+
+func (s *Server) handlePresetItem(w http.ResponseWriter, r *http.Request) {
+	rest := strings.TrimPrefix(r.URL.Path, "/api/presets/")
+	parts := strings.Split(strings.Trim(rest, "/"), "/")
+	if len(parts) == 0 || parts[0] == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing preset id"})
+		return
+	}
+	id := parts[0]
+
+	if len(parts) == 2 && parts[1] == "goto" && r.Method == http.MethodPost {
+		preset, ok := s.store.GetPreset(id)
+		if !ok {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "preset not found"})
+			return
+		}
+		var err error
+		if preset.ID == "home" && preset.PanMs == 0 && preset.TiltMs == 0 {
+			err = s.mgr.SendOrigin()
+		} else {
+			err = s.mgr.MoveToPosition(preset.PanMs, preset.TiltMs)
+		}
+		if err != nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "preset": preset})
+		return
+	}
+
+	if len(parts) == 1 && r.Method == http.MethodDelete {
+		if !s.store.DeletePreset(id) {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "preset not found"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		return
+	}
+
+	writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "invalid preset action"})
 }
 
 func (s *Server) handleVolume(w http.ResponseWriter, r *http.Request) {

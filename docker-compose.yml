@@ -12,12 +12,19 @@ services:
     environment:
       CAM_ADDR: ":47831"
       CAM_NAME: "Porta da frente"
+      CAM_DATA_DIR: "/data"
+      CAM_RING_SEC: "30"
       # Optional filters if you have multiple cameras or multiple NICs:
       # CAM_IP: "192.168.3.189"
       # CAM_BIND_IP: "192.168.3.184"
       # CAM_PASSWORD: ""
+    volumes:
+      - camd_data:/data
     read_only: true
     security_opt:
       - no-new-privileges:true
-    mem_limit: 64m
+    mem_limit: 96m
     cpus: 0.5
+
+volumes:
+  camd_data:

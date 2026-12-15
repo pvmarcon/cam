@@ -48,6 +48,8 @@ type StatusSnapshot struct {
 	AudioPlaying  bool               `json:"audioPlaying"`
 	AudioFile     string             `json:"audioFile,omitempty"`
 	AudioProgress float64            `json:"audioProgress"`
+	PanMs         int                `json:"panMs"`
+	TiltMs        int                `json:"tiltMs"`
 	Discovered    []DiscoveredCamera `json:"discovered,omitempty"`
 }
 
@@ -103,6 +105,15 @@ type Manager struct {
 	playActive bool
 	playFile   string
 	playProg   float64
+
+	// PTZ dead-reckoning tracker for position presets & alert suppression.
+	ptzMu      sync.Mutex
+	panMs      int
+	tiltMs     int
+	moveDir    Direction
+	moveSince  time.Time
+	gotoCancel context.CancelFunc
+	onPTZMove  func(suppress time.Duration)
 }
 
 func NewManager(cfg Config) *Manager {
@@ -332,6 +343,8 @@ func (m *Manager) Status() StatusSnapshot {
 	audioProg := m.playProg
 	m.playMu.Unlock()
 
+	panMs, tiltMs := m.PTZPosition()
+
 	snap := StatusSnapshot{
 		Connected:     m.session != nil && m.state == "streaming" && !m.paused,
 		Paused:        m.paused,
@@ -348,6 +361,8 @@ func (m *Manager) Status() StatusSnapshot {
 		AudioPlaying:  audioPlaying,
 		AudioFile:     audioFile,
 		AudioProgress: audioProg,
+		PanMs:         panMs,
+		TiltMs:        tiltMs,
 		Discovered:    m.discovered,
 	}
 	if m.session != nil {
@@ -397,15 +412,93 @@ func (m *Manager) SubscribeAudio() (chan AudioFrame, func()) {
 	return ch, unsub
 }
 
-// Camera control methods.
+// SetOnPTZMove registers a callback invoked whenever PTZ motors move (used to suppress false motion alerts).
+func (m *Manager) SetOnPTZMove(fn func(suppress time.Duration)) {
+	m.ptzMu.Lock()
+	m.onPTZMove = fn
+	m.ptzMu.Unlock()
+}
+
+// PTZPosition returns the current estimated (panMs, tiltMs) offset from calibrated origin.
+func (m *Manager) PTZPosition() (int, int) {
+	m.ptzMu.Lock()
+	defer m.ptzMu.Unlock()
+	m.flushPTZLocked()
+	return m.panMs, m.tiltMs
+}
+
+func (m *Manager) flushPTZLocked() {
+	if m.moveDir == DirStop || m.moveSince.IsZero() {
+		return
+	}
+	now := time.Now()
+	dt := int(now.Sub(m.moveSince).Milliseconds())
+	if dt > 0 {
+		if dt > 15000 {
+			dt = 15000
+		}
+		switch m.moveDir {
+		case DirRight:
+			m.panMs += dt
+		case DirLeft:
+			m.panMs -= dt
+		case DirUp:
+			m.tiltMs += dt
+		case DirDown:
+			m.tiltMs -= dt
+		case DirUpRight:
+			m.panMs += dt
+			m.tiltMs += dt
+		case DirUpLeft:
+			m.panMs -= dt
+			m.tiltMs += dt
+		case DirDownRight:
+			m.panMs += dt
+			m.tiltMs -= dt
+		case DirDownLeft:
+			m.panMs -= dt
+			m.tiltMs -= dt
+		}
+	}
+	m.moveSince = now
+}
+
+func (m *Manager) notifyPTZActivity(suppress time.Duration) {
+	m.ptzMu.Lock()
+	fn := m.onPTZMove
+	m.ptzMu.Unlock()
+	if fn != nil {
+		fn(suppress)
+	}
+}
 
 func (m *Manager) SendPTZ(dir Direction, speed byte) error {
+	return m.sendPTZInternal(dir, speed, true)
+}
+
+func (m *Manager) sendPTZInternal(dir Direction, speed byte, cancelGoto bool) error {
 	m.mu.RLock()
 	sess := m.session
 	m.mu.RUnlock()
 	if sess == nil {
 		return errors.New("camera offline")
 	}
+
+	m.ptzMu.Lock()
+	if cancelGoto && m.gotoCancel != nil {
+		m.gotoCancel()
+		m.gotoCancel = nil
+	}
+	m.flushPTZLocked()
+	m.moveDir = dir
+	if dir == DirStop {
+		m.moveSince = time.Time{}
+	} else {
+		m.moveSince = time.Now()
+	}
+	m.ptzMu.Unlock()
+
+	m.notifyPTZActivity(4 * time.Second)
 	return sess.WriteChannel(ChannelCommand, BuildPTZFrame(dir, speed, 0))
 }
 
@@ -416,7 +509,121 @@ func (m *Manager) SendOrigin() error {
 	if sess == nil {
 		return errors.New("camera offline")
 	}
+	m.ptzMu.Lock()
+	if m.gotoCancel != nil {
+		m.gotoCancel()
+		m.gotoCancel = nil
+	}
+	m.panMs = 0
+	m.tiltMs = 0
+	m.moveDir = DirStop
+	m.moveSince = time.Time{}
+	m.ptzMu.Unlock()
+
+	m.notifyPTZActivity(8 * time.Second)
 	return sess.WriteChannel(ChannelCommand, BuildOriginFrame())
+}
+
+// MoveToPosition glides the PTZ camera from its current tracked position to (targetPanMs, targetTiltMs).
+func (m *Manager) MoveToPosition(targetPanMs, targetTiltMs int) error {
+	m.mu.RLock()
+	sess := m.session
+	m.mu.RUnlock()
+	if sess == nil {
+		return errors.New("camera offline")
+	}
+
+	m.ptzMu.Lock()
+	if m.gotoCancel != nil {
+		m.gotoCancel()
+	}
+	m.flushPTZLocked()
+	dPan := targetPanMs - m.panMs
+	dTilt := targetTiltMs - m.tiltMs
+	ctx, cancel := context.WithCancel(context.Background())
+	m.gotoCancel = cancel
+	m.ptzMu.Unlock()
+
+	clamp := func(v int) int {
+		if v > 12000 {
+			return 12000
+		}
+		if v < -12000 {
+			return -12000
+		}
+		return v
+	}
+	dPan = clamp(dPan)
+	dTilt = clamp(dTilt)
+
+	totalMs := absInt(dPan) + absInt(dTilt)
+	m.notifyPTZActivity(time.Duration(totalMs)*time.Millisecond + 4*time.Second)
+
+	go func() {
+		defer func() {
+			_ = m.sendPTZInternal(DirStop, 0, false)
+			m.ptzMu.Lock()
+			m.gotoCancel = nil
+			m.ptzMu.Unlock()
+		}()
+
+		step := func(dir Direction, ms int) bool {
+			if ms < 60 {
+				return true
+			}
+			if err := m.sendPTZInternal(dir, 0, false); err != nil {
+				return false
+			}
+			select {
+			case <-ctx.Done():
+				return false
+			case <-time.After(time.Duration(ms) * time.Millisecond):
+			}
+			_ = m.sendPTZInternal(DirStop, 0, false)
+			select {
+			case <-ctx.Done():
+				return false
+			case <-time.After(120 * time.Millisecond):
+			}
+			return true
+		}
+
+		if dPan > 0 {
+			if !step(DirRight, dPan) {
+				return
+			}
+		} else if dPan < 0 {
+			if !step(DirLeft, -dPan) {
+				return
+			}
+		}
+
+		if dTilt > 0 {
+			if !step(DirUp, dTilt) {
+				return
+			}
+		} else if dTilt < 0 {
+			if !step(DirDown, -dTilt) {
+				return
+			}
+		}
+
+		// Snap tracked coordinates to exact preset target upon clean completion.
+		m.ptzMu.Lock()
+		m.panMs = targetPanMs
+		m.tiltMs = targetTiltMs
+		m.moveDir = DirStop
+		m.moveSince = time.Time{}
+		m.ptzMu.Unlock()
+	}()
+	return nil
+}
+
+func absInt(v int) int {
+	if v < 0 {
+		return -v
+	}
+	return v
 }
 
 func (m *Manager) SetVolume(inVol, outVol uint32) error {

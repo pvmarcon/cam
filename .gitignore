@@ -1,6 +1,7 @@
 # Binaries & build artifacts
 daemon/camd
 daemon/camd.exe
+daemon/data/
 *.mp4
 *.h264
 *.apk

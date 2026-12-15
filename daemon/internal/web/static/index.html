@@ -24,12 +24,17 @@
           <span class="dot"></span>
           <span id="status-text">Conectando</span>
         </span>
+        <span id="alert-armed-pill" class="status-pill armed hidden" title="Alertas de movimento ativos">
+          <span class="dot"></span>
+          <span>Alertas ON</span>
+        </span>
       </div>
 
       <div class="topbar-metrics" aria-label="Telemetria">
         <span class="metric-chip" id="metric-res">1280×720</span>
         <span class="metric-chip"><span id="metric-fps">0.0</span> fps</span>
         <span class="metric-chip"><span id="metric-kbps">0</span> kbps</span>
+        <span class="metric-chip" id="metric-ring" title="Ring buffer H.264 em RAM">REC 0s</span>
       </div>
 
       <div class="topbar-actions">
@@ -39,20 +44,27 @@
           </svg>
           <span id="power-label">Desconectar</span>
         </button>
+        <button class="icon-btn" id="btn-save-clip-top" title="Salvar últimos 30s em MP4 (C)">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+            <circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.3"/>
+            <circle cx="8" cy="8" r="2.2" fill="currentColor"/>
+          </svg>
+          <span>Clipe 30s</span>
+        </button>
         <button class="icon-btn" id="btn-snapshot" title="Capturar foto (P)">
-          <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
             <path d="M2.5 5.2C2.5 4.5 3 4 3.7 4H5L6 2.5H10L11 4H12.3C13 4 13.5 4.5 13.5 5.2V11.8C13.5 12.5 13 13 12.3 13H3.7C3 13 2.5 12.5 2.5 11.8V5.2Z" stroke="currentColor" stroke-width="1.3"/>
             <circle cx="8" cy="8.5" r="2.3" stroke="currentColor" stroke-width="1.3"/>
           </svg>
           <span>Foto</span>
         </button>
         <button class="icon-btn" id="btn-reconnect" title="Reconectar câmera (R)">
-          <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
             <path d="M13 8A5 5 0 1 1 11.5 4.4M13 2.5V5.2H10.3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
         </button>
         <button class="icon-btn" id="btn-fullscreen" title="Tela cheia (F)">
-          <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
             <path d="M2.5 6V2.5H6M10 2.5H13.5V6M13.5 10V13.5H10M6 13.5H2.5V10" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
         </button>
@@ -110,104 +122,251 @@
         </div>
 
         <div class="shortcut-bar">
-          <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Mover</span>
-          <span><kbd>Space</kbd> Parar</span>
+          <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> PTZ</span>
+          <span><kbd>1</kbd>–<kbd>9</kbd> Presets</span>
           <span><kbd>M</kbd> Áudio</span>
           <span><kbd>T</kbd> Falar</span>
           <span><kbd>H</kbd> Honk</span>
+          <span><kbd>C</kbd> Clipe 30s</span>
           <span><kbd>P</kbd> Foto</span>
           <span><kbd>F</kbd> Tela cheia</span>
           <span><kbd>X</kbd> Desligar</span>
         </div>
       </section>
 
-      <!-- Right Inspector Sidebar (Linear style) -->
+      <!-- Right Inspector Sidebar (Linear segmented tabs) -->
       <aside class="inspector">
-        <!-- PTZ Card -->
-        <div class="panel-section">
-          <div class="section-header">
-            <span class="section-title">Controle PTZ</span>
-            <span class="section-hint">Segure para mover</span>
+        <nav class="tab-bar" role="tablist">
+          <button class="tab-btn active" data-tab="control" role="tab">Controle</button>
+          <button class="tab-btn" data-tab="audio" role="tab">Áudio</button>
+          <button class="tab-btn" data-tab="clips" role="tab">Clipes</button>
+          <button class="tab-btn" data-tab="alerts" role="tab">Alertas</button>
+        </nav>
+
+        <!-- TAB 1: CONTROLE (PTZ + Presets + Device) -->
+        <div class="tab-pane active" id="tab-control">
+          <div class="panel-section">
+            <div class="section-header">
+              <span class="section-title">Controle PTZ</span>
+              <span class="section-hint mono" id="ptz-coords">0ms, 0ms</span>
+            </div>
+            <div class="ptz-pad">
+              <button class="ptz-btn" data-dir="up-left" aria-label="Cima Esquerda">↖</button>
+              <button class="ptz-btn" data-dir="up" aria-label="Cima">↑</button>
+              <button class="ptz-btn" data-dir="up-right" aria-label="Cima Direita">↗</button>
+              <button class="ptz-btn" data-dir="left" aria-label="Esquerda">←</button>
+              <button class="ptz-btn center" id="btn-origin" title="Calibrar origem (0,0)">◎</button>
+              <button class="ptz-btn" data-dir="right" aria-label="Direita">→</button>
+              <button class="ptz-btn" data-dir="down-left" aria-label="Baixo Esquerda">↙</button>
+              <button class="ptz-btn" data-dir="down" aria-label="Baixo">↓</button>
+              <button class="ptz-btn" data-dir="down-right" aria-label="Baixo Direita">↘</button>
+            </div>
           </div>
-          <div class="ptz-pad">
-            <button class="ptz-btn" data-dir="up-left" aria-label="Cima Esquerda">↖</button>
-            <button class="ptz-btn" data-dir="up" aria-label="Cima">↑</button>
-            <button class="ptz-btn" data-dir="up-right" aria-label="Cima Direita">↗</button>
-            <button class="ptz-btn" data-dir="left" aria-label="Esquerda">←</button>
-            <button class="ptz-btn center" id="btn-origin" title="Centralizar câmera">◎</button>
-            <button class="ptz-btn" data-dir="right" aria-label="Direita">→</button>
-            <button class="ptz-btn" data-dir="down-left" aria-label="Baixo Esquerda">↙</button>
-            <button class="ptz-btn" data-dir="down" aria-label="Baixo">↓</button>
-            <button class="ptz-btn" data-dir="down-right" aria-label="Baixo Direita">↘</button>
+
+          <div class="panel-section">
+            <div class="section-header">
+              <span class="section-title">Presets de Posição</span>
+              <span class="section-hint">Teclas 1–9</span>
+            </div>
+            <div class="preset-list" id="preset-list"></div>
+            <div class="inline-form">
+              <input id="preset-name-input" class="text-input" type="text" placeholder="Ex: Portão, Garagem…" maxlength="24" />
+              <button class="primary-btn compact" id="btn-save-preset">Salvar</button>
+            </div>
+          </div>
+
+          <div class="panel-section">
+            <div class="section-header">
+              <span class="section-title">Ajustes da Câmera</span>
+            </div>
+            <div class="slider-row">
+              <div class="slider-meta">
+                <label for="vol-out">Alto-falante</label>
+                <span id="vol-out-val">70%</span>
+              </div>
+              <input id="vol-out" type="range" min="0" max="100" value="70" />
+            </div>
+          </div>
+
+          <div class="panel-section">
+            <div class="section-header">
+              <span class="section-title">Dispositivo</span>
+              <button class="link-btn" id="btn-scan">Buscar LAN</button>
+            </div>
+            <dl class="kv-list">
+              <div class="kv-row"><dt>IP Local</dt><dd id="info-ip">--</dd></div>
+              <div class="kv-row"><dt>DID</dt><dd id="info-did" class="mono">--</dd></div>
+              <div class="kv-row"><dt>Chipset</dt><dd id="info-chip">--</dd></div>
+              <div class="kv-row"><dt>Firmware</dt><dd id="info-fw" class="mono">--</dd></div>
+              <div class="kv-row"><dt>Uptime</dt><dd id="info-uptime">--</dd></div>
+              <div class="kv-row"><dt>Viewers</dt><dd id="info-viewers">0</dd></div>
+              <div class="kv-row"><dt>Drops UDP</dt><dd id="info-drops">0</dd></div>
+            </dl>
           </div>
         </div>
 
-        <!-- Audio File Emitter Card -->
-        <div class="panel-section">
-          <div class="section-header">
-            <span class="section-title">Reproduzir Áudio</span>
-            <span class="section-hint">MP3 · WAV · OGG</span>
-          </div>
-          <label class="dropzone" id="audio-dropzone" for="audio-file-input">
-            <input id="audio-file-input" type="file" accept="audio/*" hidden />
-            <span class="dropzone-title" id="audio-file-name">Selecionar ou arrastar áudio</span>
-            <span class="dropzone-sub" id="audio-file-meta">Encoda para G.711A 8kHz e toca na câmera</span>
-          </label>
-          <div class="audio-progress-wrap hidden" id="audio-progress-wrap">
-            <div class="audio-progress-bar" id="audio-progress-bar"></div>
-          </div>
-          <div class="slider-row" style="margin-top: 10px;">
-            <div class="slider-meta">
-              <label for="audio-gain">Ganho de saída</label>
-              <span id="audio-gain-val">1.2×</span>
+        <!-- TAB 2: ÁUDIO (TTS + Soundboard + Upload) -->
+        <div class="tab-pane" id="tab-audio">
+          <div class="panel-section">
+            <div class="section-header">
+              <span class="section-title">Falar Texto (TTS)</span>
+              <select id="tts-lang" class="mini-select" aria-label="Idioma TTS">
+                <option value="pt-BR" selected>PT-BR</option>
+                <option value="en-US">EN-US</option>
+                <option value="es-ES">ES</option>
+              </select>
             </div>
-            <input id="audio-gain" type="range" min="0.5" max="2.5" step="0.1" value="1.2" />
+            <textarea id="tts-text" class="text-area" rows="2" placeholder="Digite o que a câmera deve falar…"></textarea>
+            <div class="quick-chips">
+              <button class="chip-btn" data-tts="Pode deixar a encomenda no portão, obrigado!">Encomenda</button>
+              <button class="chip-btn" data-tts="Só um minuto, já estou indo abrir!">Já vou</button>
+              <button class="chip-btn" data-tts="Área monitorada por câmera.">Aviso</button>
+            </div>
+            <div class="audio-actions">
+              <button class="primary-btn flex-1" id="btn-tts-speak">Falar na câmera</button>
+              <button class="icon-btn" id="btn-stop-audio-tts">Parar</button>
+            </div>
           </div>
-          <div class="audio-actions">
-            <button class="primary-btn flex-1" id="btn-play-file" disabled>Tocar na câmera</button>
-            <button class="icon-btn" id="btn-stop-file" title="Parar reprodução">Parar</button>
+
+          <div class="panel-section">
+            <div class="section-header">
+              <span class="section-title">Soundboard</span>
+              <button class="link-btn" id="btn-stop-sb">Parar</button>
+            </div>
+            <div class="audio-progress-wrap hidden" id="audio-progress-wrap">
+              <div class="audio-progress-bar" id="audio-progress-bar"></div>
+            </div>
+            <div class="soundboard-grid" id="soundboard-grid"></div>
+          </div>
+
+          <div class="panel-section">
+            <div class="section-header">
+              <span class="section-title">Enviar Áudio</span>
+              <span class="section-hint">MP3 · WAV · OGG</span>
+            </div>
+            <label class="dropzone" id="audio-dropzone" for="audio-file-input">
+              <input id="audio-file-input" type="file" accept="audio/*" hidden />
+              <span class="dropzone-title" id="audio-file-name">Selecionar ou arrastar áudio</span>
+              <span class="dropzone-sub" id="audio-file-meta">Encoda para G.711A 8kHz</span>
+            </label>
+            <div class="slider-row" style="margin-top: 10px;">
+              <div class="slider-meta">
+                <label for="audio-gain">Ganho de saída</label>
+                <span id="audio-gain-val">1.2×</span>
+              </div>
+              <input id="audio-gain" type="range" min="0.5" max="2.5" step="0.1" value="1.2" />
+            </div>
+            <div class="audio-actions">
+              <button class="primary-btn flex-1" id="btn-play-file" disabled>Tocar</button>
+              <button class="icon-btn" id="btn-save-sb" disabled title="Salvar permanentemente no Soundboard">+ Salvar</button>
+            </div>
           </div>
         </div>
 
-        <!-- Settings Card -->
-        <div class="panel-section">
-          <div class="section-header">
-            <span class="section-title">Ajustes</span>
-          </div>
-          <div class="slider-row">
-            <div class="slider-meta">
-              <label for="vol-out">Alto-falante</label>
-              <span id="vol-out-val">70%</span>
+        <!-- TAB 3: CLIPES (Ring Buffer 30s + Saved MP4s) -->
+        <div class="tab-pane" id="tab-clips">
+          <div class="panel-section">
+            <div class="section-header">
+              <span class="section-title">Ring Buffer (RAM)</span>
+              <span class="section-hint mono" id="ring-info">0s · 0 MB</span>
             </div>
-            <input id="vol-out" type="range" min="0" max="100" value="70" />
-          </div>
-          <div class="slider-row">
-            <div class="slider-meta">
-              <label for="motion-sens">Detecção de movimento</label>
-              <span id="motion-val">50%</span>
+            <div class="ring-meter">
+              <div class="ring-meter-fill" id="ring-meter-fill"></div>
             </div>
-            <input id="motion-sens" type="range" min="0" max="100" value="50" />
+            <button class="primary-btn full-width" id="btn-save-clip" style="margin-top: 10px;">Salvar últimos 30s em MP4</button>
+          </div>
+
+          <div class="panel-section">
+            <div class="section-header">
+              <span class="section-title">Clipes Salvos</span>
+              <button class="link-btn" id="btn-refresh-clips">Atualizar</button>
+            </div>
+            <div class="clip-list" id="clip-list">
+              <p class="empty-state">Nenhum clipe salvo ainda.</p>
+            </div>
           </div>
         </div>
 
-        <!-- Device Telemetry Card -->
-        <div class="panel-section">
-          <div class="section-header">
-            <span class="section-title">Dispositivo</span>
-            <button class="link-btn" id="btn-scan">Buscar LAN</button>
+        <!-- TAB 4: ALERTAS (Motion Detection + Discord/Telegram/Webhook) -->
+        <div class="tab-pane" id="tab-alerts">
+          <div class="panel-section">
+            <div class="section-header">
+              <span class="section-title">Detecção de Movimento</span>
+              <label class="toggle">
+                <input id="alert-enabled" type="checkbox" />
+                <span class="toggle-track"></span>
+              </label>
+            </div>
+
+            <div class="slider-row">
+              <div class="slider-meta">
+                <label for="alert-sens">Sensibilidade</label>
+                <span id="alert-sens-val">60%</span>
+              </div>
+              <input id="alert-sens" type="range" min="1" max="100" value="60" />
+            </div>
+
+            <div class="field-row">
+              <label for="alert-cooldown">Cooldown (seg)</label>
+              <input id="alert-cooldown" class="text-input narrow" type="number" min="5" max="3600" value="45" />
+            </div>
+
+            <div class="field-row">
+              <label for="alert-attach">Anexar clipe MP4 (30s)</label>
+              <input id="alert-attach" type="checkbox" checked />
+            </div>
+
+            <div class="field-stack">
+              <label for="alert-discord">Discord Webhook URL</label>
+              <input id="alert-discord" class="text-input" type="url" placeholder="https://discord.com/api/webhooks/…" />
+            </div>
+
+            <div class="field-stack">
+              <label for="alert-tg-token">Telegram Bot Token</label>
+              <input id="alert-tg-token" class="text-input" type="password" placeholder="123456:ABC-DEF…" />
+            </div>
+
+            <div class="field-stack">
+              <label for="alert-tg-chat">Telegram Chat ID</label>
+              <input id="alert-tg-chat" class="text-input" type="text" placeholder="-100… ou seu user ID" />
+            </div>
+
+            <div class="field-stack">
+              <label for="alert-webhook">Webhook JSON (opcional)</label>
+              <input id="alert-webhook" class="text-input" type="url" placeholder="https://…" />
+            </div>
+
+            <div class="audio-actions">
+              <button class="primary-btn flex-1" id="btn-save-alerts">Salvar alertas</button>
+              <button class="icon-btn" id="btn-test-alert">Testar</button>
+            </div>
           </div>
-          <dl class="kv-list">
-            <div class="kv-row"><dt>IP Local</dt><dd id="info-ip">--</dd></div>
-            <div class="kv-row"><dt>DID</dt><dd id="info-did" class="mono">--</dd></div>
-            <div class="kv-row"><dt>Chipset</dt><dd id="info-chip">--</dd></div>
-            <div class="kv-row"><dt>Firmware</dt><dd id="info-fw" class="mono">--</dd></div>
-            <div class="kv-row"><dt>Uptime</dt><dd id="info-uptime">--</dd></div>
-            <div class="kv-row"><dt>Viewers</dt><dd id="info-viewers">0</dd></div>
-            <div class="kv-row"><dt>Drops UDP</dt><dd id="info-drops">0</dd></div>
-          </dl>
+
+          <div class="panel-section">
+            <div class="section-header">
+              <span class="section-title">Eventos Recentes</span>
+            </div>
+            <div class="event-list" id="alert-event-list">
+              <p class="empty-state">Nenhum alerta disparado.</p>
+            </div>
+          </div>
         </div>
       </aside>
     </main>
+  </div>
+
+  <!-- MP4 Clip Preview Modal -->
+  <div class="modal hidden" id="clip-modal">
+    <div class="modal-card">
+      <div class="modal-head">
+        <span id="clip-modal-title" class="mono">clip.mp4</span>
+        <div class="modal-actions">
+          <a id="clip-modal-dl" class="icon-btn" download>Baixar MP4</a>
+          <button class="icon-btn" id="clip-modal-close">Fechar</button>
+        </div>
+      </div>
+      <video id="clip-modal-video" controls autoplay playsinline></video>
+    </div>
   </div>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
