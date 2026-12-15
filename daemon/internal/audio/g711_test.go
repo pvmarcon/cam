@@ -46,3 +46,10 @@ func TestWAVToG711A(t *testing.T) {
 		t.Fatalf("expected 4000 G.711A bytes for 0.5s @ 8kHz, got %d", len(alaw))
 	}
 }
+
+func TestGenerateHonkG711A(t *testing.T) {
+	honk := GenerateHonkG711A()
+	if len(honk) < 5000 {
+		t.Fatalf("expected >= 5000 bytes for dual-blast honk, got %d", len(honk))
+	}
+}

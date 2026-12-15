@@ -499,6 +499,23 @@
     showToast("Reprodução interrompida");
   });
 
+  async function triggerHonk() {
+    if (isPaused) {
+      showToast("Conecte a câmera antes de buzinar");
+      return;
+    }
+    const btn = $("btn-honk");
+    btn.classList.add("active");
+    const res = await postJSON("/api/audio/honk");
+    if (res && res.ok) {
+      showToast("HONK! HONK!");
+    } else {
+      showToast((res && res.error) || "Câmera offline");
+    }
+    setTimeout(() => btn.classList.remove("active"), 800);
+  }
+  $("btn-honk").addEventListener("click", triggerHonk);
+
   // =========================================================
   // 3. PTZ, Settings, Snapshot, Fullscreen & Keyboard Shortcuts
   // =========================================================
@@ -638,6 +655,7 @@
     if (k === "x") { togglePower(); return; }
     if (k === "r") { if (isPaused) applyPausedUI(false); postJSON("/api/reconnect"); showToast("Reconectando…"); return; }
     if (k === "t") { startTalk(); return; }
+    if (k === "h") { triggerHonk(); return; }
     if (k === "p") { takeSnapshot(); return; }
     if (keyToDir[k]) {
       e.preventDefault();

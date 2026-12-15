@@ -146,6 +146,11 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback, PpcsClient.Lis
         findViewById<View>(R.id.btnOrigin).setOnClickListener {
             ppcs.sendOrigin()
         }
+
+        val honkData = audio.generateHonkG711A()
+        findViewById<View>(R.id.btnHonk).setOnClickListener {
+            ppcs.playG711A(honkData)
+        }
     }
 
     override fun onStart() {

@@ -86,6 +86,30 @@ class PpcsClient(
         writeChannel(PpcsProtocol.CH_TALK, PpcsProtocol.buildTalkAudioFrame(g711a, pts))
     }
 
+    fun playG711A(g711a: ByteArray) {
+        if (g711a.isEmpty() || socket == null) return
+        Thread({
+            try {
+                setTalk(true)
+                Thread.sleep(80)
+                val chunk = ByteArray(320)
+                var off = 0
+                while (off < g711a.size && running.get() && socket != null) {
+                    val len = minOf(320, g711a.size - off)
+                    System.arraycopy(g711a, off, chunk, 0, len)
+                    for (i in len until 320) chunk[i] = 0xD5.toByte()
+                    sendTalkG711A(chunk)
+                    off += 320
+                    Thread.sleep(40)
+                }
+                Thread.sleep(100)
+            } catch (_: Exception) {
+            } finally {
+                setTalk(false)
+            }
+        }, "ppcs-honk").start()
+    }
+
     private fun sendCommand(frame: ByteArray) {
         writeChannel(PpcsProtocol.CH_COMMAND, frame)
     }

@@ -72,6 +72,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/api/ptz", s.handlePTZ)
 	s.mux.HandleFunc("/api/audio", s.handleAudioToggle)
 	s.mux.HandleFunc("/api/audio/play", s.handleAudioPlay)
+	s.mux.HandleFunc("/api/audio/honk", s.handleAudioHonk)
 	s.mux.HandleFunc("/api/audio/stop", s.handleAudioStop)
 	s.mux.HandleFunc("/api/settings/volume", s.handleVolume)
 	s.mux.HandleFunc("/api/settings/motion", s.handleMotion)
@@ -233,6 +234,23 @@ func (s *Server) handleAudioPlay(w http.ResponseWriter, r *http.Request) {
 		"name":        name,
 		"bytes":       len(g711a),
 		"durationSec": durationSec,
+	})
+}
+
+func (s *Server) handleAudioHonk(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "POST required"})
+		return
+	}
+	honk := audio.GenerateHonkG711A()
+	if err := s.mgr.PlayG711A("honk", honk); err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":          true,
+		"bytes":       len(honk),
+		"durationSec": float64(len(honk)) / float64(audio.TargetSampleRate),
 	})
 }
 
