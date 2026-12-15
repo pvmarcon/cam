@@ -52,6 +52,7 @@ Flags / Variáveis de ambiente suportadas:
 - `T`: segure para falar (interfone — requer `localhost` ou HTTPS)
 - `P`: capturar foto (PNG)
 - `F`: tela cheia
+- `X`: desconectar / conectar câmera (libera recursos mantendo a aba aberta)
 - `R`: reconectar sessão PPCS
 
 ---

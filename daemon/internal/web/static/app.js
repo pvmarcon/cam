@@ -5,12 +5,19 @@
 
   const videoEl = $("video");
   const overlayEl = $("video-overlay");
+  const overlaySpinner = $("overlay-spinner");
   const overlayMsg = $("overlay-msg");
+  const btnOverlayConnect = $("btn-overlay-connect");
+  const btnPower = $("btn-power");
+  const powerLabel = $("power-label");
   const statusPill = $("status-pill");
   const statusText = $("status-text");
   const hudDot = $("hud-dot");
   const hudLatency = $("hud-latency");
   const toastEl = $("toast");
+
+  let isPaused = false;
+  let videoReconnectTimer = null;
 
   let toastTimer = null;
   function showToast(msg) {
@@ -110,8 +117,80 @@
     }
   }
 
-  function connectVideoWS() {
+  function teardownVideoClient() {
+    clearTimeout(videoReconnectTimer);
+    videoReconnectTimer = null;
     if (videoWS) {
+      videoWS.onclose = null;
+      try { videoWS.close(); } catch (_) {}
+      videoWS = null;
+    }
+    appendQueue = [];
+    sourceBuffer = null;
+    mseOpen = false;
+    currentMime = "";
+    if (mediaSource) {
+      if (mediaSource.readyState === "open") {
+        try { mediaSource.endOfStream(); } catch (_) {}
+      }
+      mediaSource = null;
+    }
+    if (videoEl.src) {
+      try { URL.revokeObjectURL(videoEl.src); } catch (_) {}
+      videoEl.removeAttribute("src");
+      videoEl.load();
+    }
+    hudLatency.textContent = "Buffer: --";
+  }
+
+  function teardownAudioClient() {
+    stopTalk();
+    listenEnabled = false;
+    $("btn-audio").classList.remove("active");
+    $("audio-label").textContent = "Ouvir";
+    if (audioWS) {
+      audioWS.onclose = null;
+      try { audioWS.close(); } catch (_) {}
+      audioWS = null;
+    }
+    if (audioCtx) {
+      try { audioCtx.close(); } catch (_) {}
+      audioCtx = null;
+    }
+    nextPlayTime = 0;
+  }
+
+  function applyPausedUI(paused) {
+    isPaused = paused;
+    if (paused) {
+      teardownVideoClient();
+      teardownAudioClient();
+      btnPower.classList.add("is-off");
+      powerLabel.textContent = "Conectar";
+      overlayEl.classList.remove("hidden");
+      overlaySpinner.classList.add("hidden");
+      overlayMsg.textContent = "Conexão desligada — recursos liberados";
+      btnOverlayConnect.classList.remove("hidden");
+      statusPill.classList.remove("live", "warn");
+      statusPill.classList.add("offline");
+      statusText.textContent = "Desligado";
+      hudDot.classList.remove("on");
+    } else {
+      btnPower.classList.remove("is-off");
+      powerLabel.textContent = "Desconectar";
+      overlaySpinner.classList.remove("hidden");
+      btnOverlayConnect.classList.add("hidden");
+      if (!videoWS || videoWS.readyState === WebSocket.CLOSED) {
+        connectVideoWS();
+      }
+    }
+  }
+
+  function connectVideoWS() {
+    if (isPaused) return;
+    clearTimeout(videoReconnectTimer);
+    if (videoWS) {
+      videoWS.onclose = null;
       try { videoWS.close(); } catch (_) {}
     }
     const proto = location.protocol === "https:" ? "wss" : "ws";
@@ -119,10 +198,11 @@
     videoWS.binaryType = "arraybuffer";
 
     videoWS.onopen = () => {
-      overlayMsg.textContent = "Aguardando keyframe H.264…";
+      if (!isPaused) overlayMsg.textContent = "Aguardando keyframe H.264…";
     };
 
     videoWS.onmessage = (ev) => {
+      if (isPaused) return;
       if (typeof ev.data === "string") {
         try {
           const msg = JSON.parse(ev.data);
@@ -143,9 +223,11 @@
     };
 
     videoWS.onclose = () => {
+      if (isPaused) return;
       overlayEl.classList.remove("hidden");
+      overlaySpinner.classList.remove("hidden");
       overlayMsg.textContent = "Reconectando stream…";
-      setTimeout(connectVideoWS, 1500);
+      videoReconnectTimer = setTimeout(connectVideoWS, 1500);
     };
   }
 
@@ -379,7 +461,26 @@
   }
   $("btn-snapshot").addEventListener("click", takeSnapshot);
 
+  async function togglePower() {
+    if (isPaused) {
+      applyPausedUI(false);
+      overlayMsg.textContent = "Conectando câmera…";
+      await postJSON("/api/connect");
+      showToast("Conectando à câmera…");
+    } else {
+      applyPausedUI(true);
+      await postJSON("/api/disconnect");
+      showToast("Câmera desconectada");
+    }
+  }
+
+  btnPower.addEventListener("click", togglePower);
+  btnOverlayConnect.addEventListener("click", () => {
+    if (isPaused) togglePower();
+  });
+
   $("btn-reconnect").addEventListener("click", async () => {
+    if (isPaused) applyPausedUI(false);
     showToast("Reconectando sessão PPCS…");
     await postJSON("/api/reconnect");
   });
@@ -416,7 +517,8 @@
     if (k === " ") { e.preventDefault(); sendPTZ("stop"); return; }
     if (k === "m") { toggleListen(); return; }
     if (k === "f") { toggleFullscreen(); return; }
-    if (k === "r") { postJSON("/api/reconnect"); showToast("Reconectando…"); return; }
+    if (k === "x") { togglePower(); return; }
+    if (k === "r") { if (isPaused) applyPausedUI(false); postJSON("/api/reconnect"); showToast("Reconectando…"); return; }
     if (k === "t") { startTalk(); return; }
     if (k === "p") { takeSnapshot(); return; }
     if (keyToDir[k]) {
@@ -465,6 +567,13 @@
         $("metric-res").textContent = `${data.stream.width}×${data.stream.height}`;
       }
 
+      if (data.paused) {
+        if (!isPaused) applyPausedUI(true);
+        return;
+      } else if (isPaused) {
+        applyPausedUI(false);
+      }
+
       statusPill.classList.remove("live", "warn", "offline");
       if (data.connected) {
         statusPill.classList.add("live");
@@ -489,7 +598,8 @@
     }
   }
 
-  connectVideoWS();
-  pollStatus();
+  pollStatus().then(() => {
+    if (!isPaused) connectVideoWS();
+  });
   setInterval(pollStatus, 1500);
 })();

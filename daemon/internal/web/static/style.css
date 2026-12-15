@@ -178,6 +178,50 @@ html, body {
   transform: translateY(0.5px);
 }
 
+.icon-btn.power-btn:hover {
+  border-color: rgba(229, 72, 77, 0.45);
+  background: rgba(229, 72, 77, 0.12);
+  color: #ff8a8e;
+}
+
+.icon-btn.power-btn.is-off {
+  background: var(--accent);
+  border-color: #7c87eb;
+  color: #fff;
+}
+
+.icon-btn.power-btn.is-off:hover {
+  background: var(--accent-hover);
+  border-color: #939df2;
+  color: #fff;
+}
+
+.primary-btn {
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 7px;
+  border: 1px solid #7c87eb;
+  background: var(--accent);
+  color: #fff;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 120ms ease, transform 80ms ease;
+}
+
+.primary-btn:hover {
+  background: var(--accent-hover);
+}
+
+.primary-btn:active {
+  transform: scale(0.98);
+}
+
+.hidden {
+  display: none !important;
+}
+
 /* Workspace Layout */
 .workspace {
   flex: 1;

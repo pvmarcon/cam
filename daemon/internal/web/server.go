@@ -64,6 +64,8 @@ func (s *Server) routes() {
 
 	s.mux.HandleFunc("/api/status", s.handleStatus)
 	s.mux.HandleFunc("/api/discover", s.handleDiscover)
+	s.mux.HandleFunc("/api/connect", s.handleConnect)
+	s.mux.HandleFunc("/api/disconnect", s.handleDisconnect)
 	s.mux.HandleFunc("/api/reconnect", s.handleReconnect)
 	s.mux.HandleFunc("/api/ptz", s.handlePTZ)
 	s.mux.HandleFunc("/api/audio", s.handleAudioToggle)
@@ -107,6 +109,24 @@ func (s *Server) handleDiscover(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"cameras": cams})
+}
+
+func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "POST required"})
+		return
+	}
+	s.mgr.Connect()
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true, "paused": false})
+}
+
+func (s *Server) handleDisconnect(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "POST required"})
+		return
+	}
+	s.mgr.Disconnect()
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true, "paused": true})
 }
 
 func (s *Server) handleReconnect(w http.ResponseWriter, r *http.Request) {

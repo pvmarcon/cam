@@ -29,9 +29,10 @@ type AudioFrame struct {
 
 // StatusSnapshot is serialized to JSON for the web UI and API.
 type StatusSnapshot struct {
-	Connected    bool              `json:"connected"`
-	State        string            `json:"state"`
-	LastError    string            `json:"lastError,omitempty"`
+	Connected    bool               `json:"connected"`
+	Paused       bool               `json:"paused"`
+	State        string             `json:"state"`
+	LastError    string             `json:"lastError,omitempty"`
 	CameraIP     string            `json:"cameraIp"`
 	CameraPort   int               `json:"cameraPort"`
 	DID          string            `json:"did"`
@@ -62,6 +63,7 @@ type Manager struct {
 
 	mu          sync.RWMutex
 	session     *Session
+	paused      bool
 	state       string
 	lastErr     string
 	deviceInfo  *DeviceInfo
@@ -90,6 +92,7 @@ type Manager struct {
 	bitrateVal atomic.Uint64 // stored as fixed-point * 100
 
 	reconnectCh chan struct{}
+	powerCh     chan struct{}
 	talkPTS     atomic.Uint32
 }
 
@@ -100,6 +103,7 @@ func NewManager(cfg Config) *Manager {
 		videoSubs:   make(map[chan VideoFrame]struct{}),
 		audioSubs:   make(map[chan AudioFrame]struct{}),
 		reconnectCh: make(chan struct{}, 1),
+		powerCh:     make(chan struct{}, 1),
 		audioOn:     true,
 	}
 }
@@ -115,13 +119,29 @@ func (m *Manager) Run(ctx context.Context) {
 			return
 		}
 
+		if m.isPaused() {
+			m.setState("paused", "")
+			select {
+			case <-ctx.Done():
+				return
+			case <-m.powerCh:
+				backoff = 1 * time.Second
+			}
+			continue
+		}
+
 		m.setState("discovering", "")
 		sess, err := ConnectLAN(ctx, m.cfg.BindIP, m.cfg.CameraIP, m.cfg.CameraDID, 3*time.Second)
 		if err != nil {
+			if m.isPaused() {
+				continue
+			}
 			m.setState("offline", err.Error())
 			select {
 			case <-ctx.Done():
 				return
+			case <-m.powerCh:
+				backoff = 1 * time.Second
 			case <-m.reconnectCh:
 				backoff = 1 * time.Second
 			case <-time.After(backoff):
@@ -129,6 +149,11 @@ func (m *Manager) Run(ctx context.Context) {
 					backoff *= 2
 				}
 			}
+			continue
+		}
+
+		if m.isPaused() {
+			sess.Close()
 			continue
 		}
 
@@ -146,10 +171,16 @@ func (m *Manager) Run(ctx context.Context) {
 		case <-ctx.Done():
 			sess.Close()
 			return
+		case <-m.powerCh:
+			_ = sess.WriteChannel(ChannelCommand, BuildLiveStopFrame())
+			sess.Close()
 		case <-m.reconnectCh:
+			_ = sess.WriteChannel(ChannelCommand, BuildLiveStopFrame())
 			sess.Close()
 		case <-sess.Done():
-			log.Printf("[ppcs] session closed, reconnecting...")
+			if !m.isPaused() {
+				log.Printf("[ppcs] session closed, reconnecting...")
+			}
 		}
 		m.detachSession(sess)
 	}
@@ -177,10 +208,63 @@ func (m *Manager) detachSession(sess *Session) {
 	m.mu.Lock()
 	if m.session == sess {
 		m.session = nil
-		m.state = "reconnecting"
+		if m.paused {
+			m.state = "paused"
+		} else {
+			m.state = "reconnecting"
+		}
 		m.talkOn = false
 	}
 	m.mu.Unlock()
+}
+
+func (m *Manager) isPaused() bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.paused
+}
+
+// Disconnect cleanly closes the camera PPCS session and keeps the daemon idle until Connect() is called.
+func (m *Manager) Disconnect() {
+	m.mu.Lock()
+	m.paused = true
+	m.state = "paused"
+	m.lastErr = ""
+	m.talkOn = false
+	sess := m.session
+	m.mu.Unlock()
+
+	m.subMu.Lock()
+	m.lastKey = nil
+	m.subMu.Unlock()
+
+	m.fpsVal.Store(0)
+	m.bitrateVal.Store(0)
+
+	if sess != nil {
+		_ = sess.WriteChannel(ChannelCommand, BuildLiveStopFrame())
+		sess.Close()
+	}
+	select {
+	case m.powerCh <- struct{}{}:
+	default:
+	}
+	log.Printf("[ppcs] disconnected by user (idle)")
+}
+
+// Connect resumes camera discovery and live streaming after Disconnect().
+func (m *Manager) Connect() {
+	m.mu.Lock()
+	m.paused = false
+	m.state = "discovering"
+	m.lastErr = ""
+	m.mu.Unlock()
+
+	select {
+	case m.powerCh <- struct{}{}:
+	default:
+	}
+	log.Printf("[ppcs] connect requested by user")
 }
 
 func (m *Manager) closeCurrentSession() {
@@ -201,6 +285,13 @@ func (m *Manager) setState(state, errMsg string) {
 }
 
 func (m *Manager) Reconnect() {
+	m.mu.Lock()
+	m.paused = false
+	m.mu.Unlock()
+	select {
+	case m.powerCh <- struct{}{}:
+	default:
+	}
 	select {
 	case m.reconnectCh <- struct{}{}:
 	default:
@@ -226,7 +317,8 @@ func (m *Manager) Status() StatusSnapshot {
 	m.subMu.RUnlock()
 
 	snap := StatusSnapshot{
-		Connected:    m.session != nil && m.state == "streaming",
+		Connected:    m.session != nil && m.state == "streaming" && !m.paused,
+		Paused:       m.paused,
 		State:        m.state,
 		LastError:    m.lastErr,
 		DeviceInfo:   m.deviceInfo,
