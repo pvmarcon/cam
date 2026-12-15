@@ -55,6 +55,17 @@ Flags / Variáveis de ambiente suportadas:
 - `X`: desconectar / conectar câmera (libera recursos mantendo a aba aberta)
 - `R`: reconectar sessão PPCS
 
+### Reproduzir Áudio na Câmera via API (emulando microfone)
+
+Pela interface web, basta arrastar ou selecionar qualquer arquivo de áudio (`.mp3`, `.wav`, `.ogg`, `.m4a`, `.flac`, `.webm`) no card **Reproduzir Áudio** — o navegador decodifica e encoda para **G.711A 8kHz mono** e o daemon transmite em tempo real (320 bytes / 40ms) no canal de interfone da câmera.
+
+Também funciona direto via linha de comando com qualquer arquivo `.wav` (sem FFmpeg):
+
+```bash
+curl -X POST --data-binary @aviso.wav "http://localhost:47831/api/audio/play?name=aviso.wav"
+curl -X POST http://localhost:47831/api/audio/stop
+```
+
 ---
 
 ## Documentação do Protocolo

@@ -43,9 +43,12 @@ type StatusSnapshot struct {
 	Viewers      int               `json:"viewers"`
 	DroppedPkts  uint64            `json:"droppedPkts"`
 	UptimeSec    int64             `json:"uptimeSec"`
-	AudioEnabled bool              `json:"audioEnabled"`
-	TalkActive   bool              `json:"talkActive"`
-	Discovered   []DiscoveredCamera `json:"discovered,omitempty"`
+	AudioEnabled  bool               `json:"audioEnabled"`
+	TalkActive    bool               `json:"talkActive"`
+	AudioPlaying  bool               `json:"audioPlaying"`
+	AudioFile     string             `json:"audioFile,omitempty"`
+	AudioProgress float64            `json:"audioProgress"`
+	Discovered    []DiscoveredCamera `json:"discovered,omitempty"`
 }
 
 // Config configures the camera Manager daemon.
@@ -94,6 +97,12 @@ type Manager struct {
 	reconnectCh chan struct{}
 	powerCh     chan struct{}
 	talkPTS     atomic.Uint32
+
+	playMu     sync.Mutex
+	playCancel context.CancelFunc
+	playActive bool
+	playFile   string
+	playProg   float64
 }
 
 func NewManager(cfg Config) *Manager {
@@ -226,6 +235,7 @@ func (m *Manager) isPaused() bool {
 
 // Disconnect cleanly closes the camera PPCS session and keeps the daemon idle until Connect() is called.
 func (m *Manager) Disconnect() {
+	m.StopAudioPlayback()
 	m.mu.Lock()
 	m.paused = true
 	m.state = "paused"
@@ -316,20 +326,29 @@ func (m *Manager) Status() StatusSnapshot {
 	viewers := len(m.videoSubs)
 	m.subMu.RUnlock()
 
+	m.playMu.Lock()
+	audioPlaying := m.playActive
+	audioFile := m.playFile
+	audioProg := m.playProg
+	m.playMu.Unlock()
+
 	snap := StatusSnapshot{
-		Connected:    m.session != nil && m.state == "streaming" && !m.paused,
-		Paused:       m.paused,
-		State:        m.state,
-		LastError:    m.lastErr,
-		DeviceInfo:   m.deviceInfo,
-		Stream:       m.streamInfo,
-		FPS:          float64(m.fpsVal.Load()) / 100.0,
-		BitrateKbps:  float64(m.bitrateVal.Load()) / 100.0,
-		Viewers:      viewers,
-		DroppedPkts:  m.dropped.Load(),
-		AudioEnabled: m.audioOn,
-		TalkActive:   m.talkOn,
-		Discovered:   m.discovered,
+		Connected:     m.session != nil && m.state == "streaming" && !m.paused,
+		Paused:        m.paused,
+		State:         m.state,
+		LastError:     m.lastErr,
+		DeviceInfo:    m.deviceInfo,
+		Stream:        m.streamInfo,
+		FPS:           float64(m.fpsVal.Load()) / 100.0,
+		BitrateKbps:   float64(m.bitrateVal.Load()) / 100.0,
+		Viewers:       viewers,
+		DroppedPkts:   m.dropped.Load(),
+		AudioEnabled:  m.audioOn,
+		TalkActive:    m.talkOn,
+		AudioPlaying:  audioPlaying,
+		AudioFile:     audioFile,
+		AudioProgress: audioProg,
+		Discovered:    m.discovered,
 	}
 	if m.session != nil {
 		snap.CameraIP = m.session.Camera.IP
@@ -467,6 +486,113 @@ func (m *Manager) SendTalkG711A(g711a []byte) error {
 	}
 	pts := m.talkPTS.Add(40)
 	return sess.WriteChannel(ChannelTalk, BuildTalkAudioFrame(g711a, pts))
+}
+
+// StopAudioPlayback cancels any in-progress audio file playback on the camera speaker.
+func (m *Manager) StopAudioPlayback() {
+	m.playMu.Lock()
+	cancel := m.playCancel
+	m.playCancel = nil
+	m.playActive = false
+	m.playProg = 0
+	m.playMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+// PlayG711A streams 8kHz G.711A audio bytes in real-time (320 bytes / 40ms) to the camera speaker,
+// emulating the microphone talk channel.
+func (m *Manager) PlayG711A(name string, g711a []byte) error {
+	if len(g711a) == 0 {
+		return errors.New("empty audio payload")
+	}
+	m.mu.RLock()
+	sess := m.session
+	paused := m.paused
+	m.mu.RUnlock()
+	if sess == nil || paused {
+		return errors.New("camera offline")
+	}
+
+	m.StopAudioPlayback()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	m.playMu.Lock()
+	m.playCancel = cancel
+	m.playActive = true
+	m.playFile = name
+	m.playProg = 0
+	m.playMu.Unlock()
+
+	go func() {
+		defer func() {
+			_ = m.StopTalk()
+			m.playMu.Lock()
+			if m.playActive {
+				m.playActive = false
+				m.playProg = 0
+				m.playCancel = nil
+			}
+			m.playMu.Unlock()
+		}()
+
+		if err := m.StartTalk(); err != nil {
+			log.Printf("[audio] speaker start failed: %v", err)
+			return
+		}
+		// Give camera speaker amplifier a brief moment to open cleanly.
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(80 * time.Millisecond):
+		}
+
+		const chunkSize = 320 // 40ms @ 8000 Hz G.711A
+		const alawSilence = 0xD5
+		total := len(g711a)
+		ticker := time.NewTicker(40 * time.Millisecond)
+		defer ticker.Stop()
+
+		chunk := make([]byte, chunkSize)
+		for off := 0; off < total; off += chunkSize {
+			end := off + chunkSize
+			if end > total {
+				copy(chunk, g711a[off:total])
+				for i := total - off; i < chunkSize; i++ {
+					chunk[i] = alawSilence
+				}
+			} else {
+				copy(chunk, g711a[off:end])
+			}
+
+			if err := m.SendTalkG711A(chunk); err != nil {
+				log.Printf("[audio] playback chunk err: %v", err)
+				return
+			}
+
+			prog := float64(end) / float64(total)
+			if prog > 1 {
+				prog = 1
+			}
+			m.playMu.Lock()
+			m.playProg = prog
+			m.playMu.Unlock()
+
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+		// Let final audio buffer drain before SPEAKER_STOP.
+		select {
+		case <-ctx.Done():
+		case <-time.After(120 * time.Millisecond):
+		}
+	}()
+
+	return nil
 }
 
 // Internal protocol parsers.

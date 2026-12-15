@@ -134,6 +134,33 @@
           </div>
         </div>
 
+        <!-- Audio File Emitter Card -->
+        <div class="panel-section">
+          <div class="section-header">
+            <span class="section-title">Reproduzir Áudio</span>
+            <span class="section-hint">MP3 · WAV · OGG</span>
+          </div>
+          <label class="dropzone" id="audio-dropzone" for="audio-file-input">
+            <input id="audio-file-input" type="file" accept="audio/*" hidden />
+            <span class="dropzone-title" id="audio-file-name">Selecionar ou arrastar áudio</span>
+            <span class="dropzone-sub" id="audio-file-meta">Encoda para G.711A 8kHz e toca na câmera</span>
+          </label>
+          <div class="audio-progress-wrap hidden" id="audio-progress-wrap">
+            <div class="audio-progress-bar" id="audio-progress-bar"></div>
+          </div>
+          <div class="slider-row" style="margin-top: 10px;">
+            <div class="slider-meta">
+              <label for="audio-gain">Ganho de saída</label>
+              <span id="audio-gain-val">1.2×</span>
+            </div>
+            <input id="audio-gain" type="range" min="0.5" max="2.5" step="0.1" value="1.2" />
+          </div>
+          <div class="audio-actions">
+            <button class="primary-btn flex-1" id="btn-play-file" disabled>Tocar na câmera</button>
+            <button class="icon-btn" id="btn-stop-file" title="Parar reprodução">Parar</button>
+          </div>
+        </div>
+
         <!-- Settings Card -->
         <div class="panel-section">
           <div class="section-header">

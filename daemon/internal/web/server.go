@@ -4,6 +4,7 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
+	"io"
 	"io/fs"
 	"log"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/pvmarcon/cam/daemon/internal/audio"
 	"github.com/pvmarcon/cam/daemon/internal/fmp4"
 	"github.com/pvmarcon/cam/daemon/internal/ppcs"
 )
@@ -69,6 +71,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/api/reconnect", s.handleReconnect)
 	s.mux.HandleFunc("/api/ptz", s.handlePTZ)
 	s.mux.HandleFunc("/api/audio", s.handleAudioToggle)
+	s.mux.HandleFunc("/api/audio/play", s.handleAudioPlay)
+	s.mux.HandleFunc("/api/audio/stop", s.handleAudioStop)
 	s.mux.HandleFunc("/api/settings/volume", s.handleVolume)
 	s.mux.HandleFunc("/api/settings/motion", s.handleMotion)
 
@@ -188,6 +192,57 @@ func (s *Server) handleAudioToggle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true, "enabled": req.Enabled})
+}
+
+func (s *Server) handleAudioPlay(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "POST required"})
+		return
+	}
+	// Limit upload size to 16 MB (supports long WAVs or ~34 minutes of 8kHz G.711A).
+	body, err := io.ReadAll(io.LimitReader(r.Body, 16<<20))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "failed to read body"})
+		return
+	}
+	if len(body) == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "empty audio payload"})
+		return
+	}
+
+	g711a := body
+	if audio.IsWAV(body) {
+		g711a, err = audio.WAVToG711A(body)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid WAV: " + err.Error()})
+			return
+		}
+	}
+
+	name := r.URL.Query().Get("name")
+	if name == "" {
+		name = "audio"
+	}
+	if err := s.mgr.PlayG711A(name, g711a); err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
+		return
+	}
+	durationSec := float64(len(g711a)) / float64(audio.TargetSampleRate)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":          true,
+		"name":        name,
+		"bytes":       len(g711a),
+		"durationSec": durationSec,
+	})
+}
+
+func (s *Server) handleAudioStop(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "POST required"})
+		return
+	}
+	s.mgr.StopAudioPlayback()
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (s *Server) handleVolume(w http.ResponseWriter, r *http.Request) {

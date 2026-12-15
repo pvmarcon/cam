@@ -382,6 +382,124 @@
   talkBtn.addEventListener("pointercancel", stopTalk);
 
   // =========================================================
+  // 2b. Audio File -> 8kHz Mono G.711A Encoder & Camera Player
+  // =========================================================
+  const audioInput = $("audio-file-input");
+  const audioDropzone = $("audio-dropzone");
+  const audioFileNameEl = $("audio-file-name");
+  const audioFileMetaEl = $("audio-file-meta");
+  const audioGainEl = $("audio-gain");
+  const audioGainValEl = $("audio-gain-val");
+  const btnPlayFile = $("btn-play-file");
+  const btnStopFile = $("btn-stop-file");
+  const audioProgWrap = $("audio-progress-wrap");
+  const audioProgBar = $("audio-progress-bar");
+
+  let selectedAudioFile = null;
+  let decodedMono8k = null; // Float32Array @ 8000 Hz
+
+  audioGainEl.addEventListener("input", (e) => {
+    audioGainValEl.textContent = `${Number(e.target.value).toFixed(1)}×`;
+  });
+
+  async function loadAudioFile(file) {
+    if (!file) return;
+    selectedAudioFile = file;
+    decodedMono8k = null;
+    btnPlayFile.disabled = true;
+    audioFileNameEl.textContent = file.name;
+    audioFileMetaEl.textContent = "Decodificando e reamostrando para 8kHz…";
+
+    try {
+      const arrayBuf = await file.arrayBuffer();
+      const tmpCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const decoded = await tmpCtx.decodeAudioData(arrayBuf);
+      try { await tmpCtx.close(); } catch (_) {}
+
+      const targetLen = Math.max(1, Math.ceil(decoded.duration * 8000));
+      const offline = new OfflineAudioContext(1, targetLen, 8000);
+      const src = offline.createBufferSource();
+      src.buffer = decoded;
+      src.connect(offline.destination);
+      src.start(0);
+      const rendered = await offline.startRendering();
+      decodedMono8k = rendered.getChannelData(0);
+
+      btnPlayFile.disabled = false;
+      const secs = (decodedMono8k.length / 8000).toFixed(1);
+      audioFileMetaEl.textContent = `Pronto · ${secs}s · ${(decodedMono8k.length / 1024).toFixed(1)} KB (G.711A)`;
+    } catch (err) {
+      console.error("Audio decode error:", err);
+      audioFileMetaEl.textContent = "Formato de áudio não suportado pelo navegador";
+      showToast("Erro ao decodificar arquivo de áudio");
+    }
+  }
+
+  audioInput.addEventListener("change", (e) => {
+    const f = e.target.files && e.target.files[0];
+    if (f) loadAudioFile(f);
+  });
+
+  audioDropzone.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    audioDropzone.classList.add("dragover");
+  });
+  audioDropzone.addEventListener("dragleave", () => {
+    audioDropzone.classList.remove("dragover");
+  });
+  audioDropzone.addEventListener("drop", (e) => {
+    e.preventDefault();
+    audioDropzone.classList.remove("dragover");
+    const f = e.dataTransfer?.files?.[0];
+    if (f) loadAudioFile(f);
+  });
+
+  btnPlayFile.addEventListener("click", async () => {
+    if (!decodedMono8k || !selectedAudioFile) return;
+    if (isPaused) {
+      showToast("Conecte a câmera antes de reproduzir áudio");
+      return;
+    }
+    const gain = Number(audioGainEl.value) || 1.0;
+    const alaw = new Uint8Array(decodedMono8k.length);
+    for (let i = 0; i < decodedMono8k.length; i++) {
+      const s = Math.max(-1, Math.min(1, decodedMono8k[i] * gain));
+      alaw[i] = pcm16ToAlaw(Math.round(s * 32767));
+    }
+
+    btnPlayFile.disabled = true;
+    btnPlayFile.textContent = "Enviando…";
+    try {
+      const qs = encodeURIComponent(selectedAudioFile.name);
+      const res = await fetch(`/api/audio/play?name=${qs}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: alaw,
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        showToast(json.error || "Falha ao reproduzir áudio");
+      } else {
+        audioProgWrap.classList.remove("hidden");
+        audioProgBar.style.width = "2%";
+        showToast(`Tocando na câmera (${json.durationSec.toFixed(1)}s)`);
+      }
+    } catch (_) {
+      showToast("Erro ao enviar áudio para o daemon");
+    } finally {
+      btnPlayFile.disabled = false;
+      btnPlayFile.textContent = "Tocar na câmera";
+    }
+  });
+
+  btnStopFile.addEventListener("click", async () => {
+    await postJSON("/api/audio/stop");
+    audioProgWrap.classList.add("hidden");
+    audioProgBar.style.width = "0%";
+    showToast("Reprodução interrompida");
+  });
+
+  // =========================================================
   // 3. PTZ, Settings, Snapshot, Fullscreen & Keyboard Shortcuts
   // =========================================================
   async function postJSON(url, body) {
@@ -565,6 +683,14 @@
       }
       if (data.stream && data.stream.width) {
         $("metric-res").textContent = `${data.stream.width}×${data.stream.height}`;
+      }
+
+      if (data.audioPlaying) {
+        audioProgWrap.classList.remove("hidden");
+        audioProgBar.style.width = `${Math.round((data.audioProgress || 0) * 100)}%`;
+      } else {
+        audioProgWrap.classList.add("hidden");
+        audioProgBar.style.width = "0%";
       }
 
       if (data.paused) {
